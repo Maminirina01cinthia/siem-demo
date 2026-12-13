@@ -1,42 +1,83 @@
 # Démo SIEM — Elasticsearch + Kibana
 
-Collecte et corrélation de logs de sécurité (brute force SSH, scans de ports,
-beacon C2, injection SQL) avec Elasticsearch 8.13 et Kibana 8.13.
+Collecte et corrélation de **logs de sécurité** (brute force SSH, scans de
+ports, beacon C2, injection SQL) avec Elasticsearch 8.13 et Kibana 8.13 —
+**61 événements** prêts à analyser.
 
-## Lancer la démo
+## Prérequis
+
+- Docker 20.10+ et Docker Compose v2 (`docker compose version`)
+- ~2 Go de RAM libres (Elasticsearch)
+
+## Démarrage rapide
 
 ```bash
-docker network create siem-net 2>/dev/null || true
-
-docker run -d --name siem-es --network siem-net \
-  -e discovery.type=single-node -e xpack.security.enabled=false \
-  -e "ES_JAVA_OPTS=-Xms512m -Xmx512m" \
-  -e cluster.routing.allocation.disk.watermark.low=97% \
-  -e cluster.routing.allocation.disk.watermark.high=98% \
-  -e cluster.routing.allocation.disk.watermark.flood_stage=99% \
-  -p 9200:9200 docker.elastic.co/elasticsearch/elasticsearch:8.13.4
-
-docker run -d --name siem-kibana --network siem-net \
-  -e ELASTICSEARCH_HOSTS=http://siem-es:9200 -p 5601:5601 \
-  docker.elastic.co/kibana/kibana:8.13.4
+git clone https://github.com/Maminirina01cinthia/siem-demo.git
+cd siem-demo
+docker compose up -d
 ```
 
-Attendre ~40 s que Kibana démarre, puis :
+Attendre ~40 s (Kibana démarre après Elasticsearch).
 
-1. Ouvrir http://localhost:5601
-2. Créer la data view `logs-security.apmf*` (pattern `logs-security.apmf*`)
-3. Injecter les événements :
-   ```bash
-   curl -X POST "http://localhost:9200/_bulk" -H "Content-Type: application/x-ndjson" \
-     --data-binary @bulk.ndjson
-   ```
-4. Discover affiche 61 événements de sécurité
+## Injection des événements
 
-## Contenu
+```bash
+curl -X POST "http://localhost:9200/_bulk" \
+  -H "Content-Type: application/x-ndjson" \
+  --data-binary @bulk.ndjson
+```
 
-- `bulk.ndjson` — 61 événements de sécurité (index `logs-security.apmf`)
-- `dataview.id` — identifiant de la data view Kibana créée
+Réponse attendue : `"errors": false`.
 
-## Fichiers de démonstration du portfolio
+## Accès
 
-Les captures PNG utilisées dans le portfolio sont dans `../captures/`.
+| Service | URL |
+|---|---|
+| Kibana (Discover) | http://localhost:5601 |
+| Elasticsearch | http://localhost:9200 |
+
+## Analyser les événements dans Kibana
+
+1. Ouvrir http://localhost:5601 (attente ~40 s au 1er lancement)
+2. **Stack Management → Data Views → Create data view**
+   - Name : `Événements de sécurité`
+   - Index pattern : `logs-security.apmf*`
+3. **Discover** → sélectionner la data view → 61 événements affichés
+
+Colonnes utiles : `@timestamp`, `event.action`, `source.ip`,
+`user.name`, `rule.name`, `event.severity`.
+
+### Exemples de requêtes (KQL)
+
+```
+event.action : "ssh_failed_login"
+source.ip : "185.220.101.42"
+event.severity : >= 7
+```
+
+## Contenu du dépôt
+
+| Fichier | Rôle |
+|---|---|
+| `docker-compose.yml` | Elasticsearch + Kibana |
+| `bulk.ndjson` | 61 événements de sécurité (index `logs-security.apmf`) |
+| `dataview.id` | Identifiant de la data view (si recréation) |
+
+## Commandes utiles
+
+```bash
+docker compose ps            # état
+docker compose logs -f       # logs
+docker compose down          # arrêter (les données persistent)
+docker compose down -v       # arrêter + tout supprimer
+```
+
+## Dépannage
+
+| Problème | Solution |
+|---|---|
+| Kibana ne démarre pas | `docker compose logs kibana` — Elasticsearch pas prêt : attendre |
+| Bulk rejette les données | Vérifier que l'index existe : `curl localhost:9200/_cat/indices` |
+| Port 9200/5601 occupé | Modifier `ports:` dans `docker-compose.yml` |
+| Erreur disque (watermark) | Les seuils sont déjà à 97/98/99 % dans le compose |
+| RAM insuffisante | Réduire `ES_JAVA_OPTS` à `-Xms256m -Xmx256m` |
